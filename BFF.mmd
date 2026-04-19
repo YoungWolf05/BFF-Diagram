@@ -10,7 +10,6 @@ flowchart LR
 
     subgraph Edge
         WAF[WAF]
-        LB[Load Balancer]
         APIGW[API Gateway]
     end
 
@@ -50,14 +49,12 @@ flowchart LR
     Mobile -->|login| IdP
     Web -->|login| IdP
 
-    Mobile -->|API call with token| WAF
-    Web -->|API call with token| WAF
-    WAF --> LB
-    LB --> APIGW
+    Mobile -->|API request| WAF
+    Web -->|API request| WAF
+    WAF --> APIGW
 
-    APIGW -->|validate JWT| APIGW
-    APIGW -->|route customer| CustomerBFF
-    APIGW -->|route agent| AgentBFF
+    APIGW -->|validate JWT and route| CustomerBFF
+    APIGW -->|validate JWT and route| AgentBFF
 
     CustomerBFF --> UserSvc
     CustomerBFF --> QuoteSvc

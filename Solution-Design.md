@@ -8,7 +8,6 @@
 | Web Portal | Client |
 | Identity Provider | Identity |
 | WAF | Edge |
-| Load Balancer | Edge |
 | API Gateway | Edge |
 | Customer BFF | BFF |
 | Agent BFF | BFF |
@@ -36,7 +35,6 @@ flowchart LR
 
     subgraph Edge
         WAF[WAF]
-        LB[Load Balancer]
         APIGW[API Gateway]
     end
 
@@ -76,14 +74,12 @@ flowchart LR
     Mobile -->|login| IdP
     Web -->|login| IdP
 
-    Mobile -->|API call with token| WAF
-    Web -->|API call with token| WAF
-    WAF --> LB
-    LB --> APIGW
+    Mobile -->|API request| WAF
+    Web -->|API request| WAF
+    WAF --> APIGW
 
-    APIGW -->|validate JWT| APIGW
-    APIGW -->|route customer| CustomerBFF
-    APIGW -->|route agent| AgentBFF
+    APIGW -->|validate JWT and route| CustomerBFF
+    APIGW -->|validate JWT and route| AgentBFF
 
     CustomerBFF --> UserSvc
     CustomerBFF --> QuoteSvc
@@ -125,9 +121,8 @@ flowchart LR
 
 | Component | Responsibility |
 |-----------|----------------|
-| WAF | Block attacks and malicious payloads |
-| Load Balancer | Distribute traffic to API Gateway instances |
-| API Gateway | Validate JWT locally using IdP public keys and route requests |
+| WAF | Block attacks, SQL injection, XSS, rate limiting |
+| API Gateway | Validate JWT, route to BFFs, load balance |
 
 ### 3.3 BFF Layer
 
@@ -183,8 +178,8 @@ flowchart LR
 | Step | Action |
 |------|--------|
 | 1 | Portal sends request with Bearer token |
-| 2 | Request passes through WAF and Load Balancer |
-| 3 | API Gateway validates JWT locally using IdP public keys |
+| 2 | WAF inspects and forwards request |
+| 3 | API Gateway validates JWT using IdP public keys |
 | 4 | API Gateway routes to correct BFF based on role |
 | 5 | BFF extracts user claims and validates access |
 
@@ -318,16 +313,15 @@ BFF passes user context as headers:
 |------|--------|
 | 1 | Customer logs in via IdP |
 | 2 | Portal sends request with token to WAF |
-| 3 | WAF forwards to Load Balancer |
-| 4 | Load Balancer forwards to API Gateway |
-| 5 | API Gateway validates JWT and routes to Customer BFF |
-| 6 | Customer BFF validates customer owns the resource |
-| 7 | Customer BFF calls User Service for profile |
-| 8 | Customer BFF calls Quotation Microservice for quote |
-| 9 | Customer BFF calls Payment Microservice for payment |
-| 10 | Payment Microservice calls Payment Gateway |
-| 11 | Payment Microservice publishes event to Kafka |
-| 12 | Quotation Microservice consumes event and updates quote |
+| 3 | WAF forwards to API Gateway |
+| 4 | API Gateway validates JWT and routes to Customer BFF |
+| 5 | Customer BFF validates customer owns the resource |
+| 6 | Customer BFF calls User Service for profile |
+| 7 | Customer BFF calls Quotation Microservice for quote |
+| 8 | Customer BFF calls Payment Microservice for payment |
+| 9 | Payment Microservice calls Payment Gateway |
+| 10 | Payment Microservice publishes event to Kafka |
+| 11 | Quotation Microservice consumes event and updates quote |
 
 ### 10.2 Agent Purchase Flow
 
@@ -335,29 +329,38 @@ BFF passes user context as headers:
 |------|--------|
 | 1 | Agent logs in via IdP with MFA |
 | 2 | Portal sends request with token to WAF |
-| 3 | WAF forwards to Load Balancer |
-| 4 | Load Balancer forwards to API Gateway |
-| 5 | API Gateway validates JWT and routes to Agent BFF |
-| 6 | Agent BFF calls User Service to check delegation |
-| 7 | Agent BFF validates agent can act for customer |
-| 8 | Agent BFF calls Quotation Microservice for quote |
-| 9 | Agent BFF calls Payment Microservice for payment |
-| 10 | Payment Microservice calls Payment Gateway |
-| 11 | Payment Microservice publishes event to Kafka |
-| 12 | Quotation Microservice consumes event and updates quote |
+| 3 | WAF forwards to API Gateway |
+| 4 | API Gateway validates JWT and routes to Agent BFF |
+| 5 | Agent BFF calls User Service to check delegation |
+| 6 | Agent BFF validates agent can act for customer |
+| 7 | Agent BFF calls Quotation Microservice for quote |
+| 8 | Agent BFF calls Payment Microservice for payment |
+| 9 | Payment Microservice calls Payment Gateway |
+| 10 | Payment Microservice publishes event to Kafka |
+| 11 | Quotation Microservice consumes event and updates quote |
 
 ## 11. Network Boundaries
 
 | Zone | Components |
 |------|------------|
-| Public | WAF, Load Balancer, API Gateway |
+| Public | WAF, API Gateway |
 | Private | BFFs, Microservices, Databases, Kafka |
 
-## 12. Summary of Design Decisions
+## 12. Why No Separate Load Balancer
+
+| Reason |
+|--------|
+| API Gateway handles load balancing to BFF instances |
+| Cloud WAF services include load balancing |
+| Reduces unnecessary components |
+| Simpler architecture |
+
+## 13. Summary of Design Decisions
 
 | Decision | Reason |
 |----------|--------|
-| No CDN for API calls | CDN is for static assets, not dynamic API requests |
+| No CDN for API calls | CDN is for static assets only |
+| No separate Load Balancer | API Gateway handles load balancing |
 | Separate IdP from User Service | IdP for auth, User Service for business data |
 | JWT validated locally at API Gateway | No need to call IdP on every request |
 | Two BFFs | Different access rules for customer and agent |
