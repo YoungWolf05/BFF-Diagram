@@ -2,21 +2,24 @@
 
 ## 1. Components in Scope
 
-- `Mobile Portal`
-- `Web Portal`
-- `CDN`
-- `WAF`
-- `Load Balancer`
-- `API Gateway`
-- `Customer BFF`
-- `Agent BFF`
-- `Quotation Microservice`
-- `Payment Microservice`
-- `Quote DB`
-- `Payment DB`
-- `Payment Gateway`
-- `Kafka`
-- `Outbox Pattern`
+| Component | Type |
+|-----------|------|
+| Mobile Portal | Client |
+| Web Portal | Client |
+| Identity Provider | Identity |
+| WAF | Edge |
+| Load Balancer | Edge |
+| API Gateway | Edge |
+| Customer BFF | BFF |
+| Agent BFF | BFF |
+| User Service | Microservice |
+| Quotation Microservice | Microservice |
+| Payment Microservice | Microservice |
+| User DB | Database |
+| Quote DB | Database |
+| Payment DB | Database |
+| Payment Gateway | External |
+| Kafka | Messaging |
 
 ## 2. Architecture Diagram
 
@@ -27,21 +30,29 @@ flowchart LR
         Web[Web Portal]
     end
 
+    subgraph Identity
+        IdP[Identity Provider]
+    end
+
     subgraph Edge
-        CDN[CDN]
         WAF[WAF]
         LB[Load Balancer]
         APIGW[API Gateway]
     end
 
-    subgraph BFF Layer
+    subgraph BFF
         CustomerBFF[Customer BFF]
         AgentBFF[Agent BFF]
     end
 
-    subgraph Domain Services
+    subgraph Services
+        UserSvc[User Service]
         QuoteSvc[Quotation Microservice]
         PaymentSvc[Payment Microservice]
+    end
+
+    subgraph UserDataStore[User DB]
+        UserTable[(users)]
     end
 
     subgraph QuoteDataStore[Quote DB]
@@ -62,271 +73,294 @@ flowchart LR
         Kafka[Kafka]
     end
 
-    Mobile -->|HTTPS| CDN
-    Web -->|HTTPS| CDN
-    CDN --> WAF
+    Mobile -->|login| IdP
+    Web -->|login| IdP
+
+    Mobile -->|API call with token| WAF
+    Web -->|API call with token| WAF
     WAF --> LB
     LB --> APIGW
 
-    APIGW -->|/customer/*| CustomerBFF
-    APIGW -->|/agent/*| AgentBFF
+    APIGW -->|validate JWT| APIGW
+    APIGW -->|route customer| CustomerBFF
+    APIGW -->|route agent| AgentBFF
 
-    CustomerBFF -->|service token + HTTP| QuoteSvc
-    CustomerBFF -->|service token + HTTP| PaymentSvc
-    AgentBFF -->|service token + HTTP| QuoteSvc
-    AgentBFF -->|service token + HTTP| PaymentSvc
+    CustomerBFF --> UserSvc
+    CustomerBFF --> QuoteSvc
+    CustomerBFF --> PaymentSvc
 
-    QuoteSvc -->|single transaction| QuoteTable
-    QuoteSvc -->|single transaction| QuoteOutbox
+    AgentBFF --> UserSvc
+    AgentBFF --> QuoteSvc
+    AgentBFF --> PaymentSvc
 
-    PaymentSvc -->|single transaction| PaymentTable
-    PaymentSvc -->|single transaction| PaymentOutbox
+    UserSvc --> UserTable
 
-    PaymentSvc -->|authorize/capture| PaymentGateway
+    QuoteSvc --> QuoteTable
+    QuoteSvc --> QuoteOutbox
+
+    PaymentSvc --> PaymentTable
+    PaymentSvc --> PaymentOutbox
+
+    PaymentSvc --> PaymentGateway
     PaymentGateway -->|webhook| PaymentSvc
 
-    QuoteOutbox -->|relay publishes| Kafka
-    PaymentOutbox -->|relay publishes| Kafka
+    QuoteOutbox --> Kafka
+    PaymentOutbox --> Kafka
 
-    Kafka -->|payment events| QuoteSvc
+    Kafka --> QuoteSvc
 ```
 
 ## 3. Component Responsibilities
 
-### 3.1 Edge Layer
+### 3.1 Identity Provider
+
+| Responsibility |
+|----------------|
+| Authenticate users with username and password |
+| Enforce MFA for agents |
+| Issue access tokens and refresh tokens |
+| Provide public keys for JWT validation |
+
+### 3.2 Edge Layer
 
 | Component | Responsibility |
 |-----------|----------------|
-| `CDN` | Cache static assets. Forward API requests. Reduce latency. |
-| `WAF` | Block OWASP Top 10 attacks, bots, and malicious payloads. |
-| `Load Balancer` | Distribute traffic across API Gateway instances. Health checks. |
-| `API Gateway` | Route requests. Validate JWT. Enforce rate limits. Route `/customer/*` to Customer BFF. Route `/agent/*` to Agent BFF. |
+| WAF | Block attacks and malicious payloads |
+| Load Balancer | Distribute traffic to API Gateway instances |
+| API Gateway | Validate JWT locally using IdP public keys and route requests |
 
-### 3.2 BFF Layer
-
-| Component | Responsibility |
-|-----------|----------------|
-| `Customer BFF` | Serve customer portal. Validate customer role. Customer can only access own data. Call microservices using service token. Shape responses for mobile/web. |
-| `Agent BFF` | Serve agent portal. Validate agent role. Validate on-behalf access. Call microservices using service token. Shape responses for agent UI. |
-
-### 3.3 Domain Services Layer
+### 3.3 BFF Layer
 
 | Component | Responsibility |
 |-----------|----------------|
-| `Quotation Microservice` | Own quote lifecycle. Calculate premium. Persist to Quote DB. Publish quote events via outbox. Consume payment events from Kafka. |
-| `Payment Microservice` | Own payment lifecycle. Create payment intent. Call Payment Gateway. Handle webhooks. Persist to Payment DB. Publish payment events via outbox. |
+| Customer BFF | Serve customer portal and enforce customer-only access |
+| Agent BFF | Serve agent portal and enforce agent delegation rules |
 
-### 3.4 Data Stores
-
-| Database | Tables | Responsibility |
-|----------|--------|----------------|
-| `Quote DB` | `quotes`, `quote_outbox` | Store quote data. Outbox table holds unpublished quote events. Both written in single transaction. |
-| `Payment DB` | `payments`, `payment_outbox` | Store payment data. Outbox table holds unpublished payment events. Both written in single transaction. |
-
-### 3.5 External
+### 3.4 Microservices
 
 | Component | Responsibility |
 |-----------|----------------|
-| `Payment Gateway` | Authorize and capture payments. Return result via sync response or webhook. |
+| User Service | Manage user profiles for customers and agents |
+| Quotation Microservice | Manage quote lifecycle and premium calculation |
+| Payment Microservice | Manage payment intent and payment gateway integration |
 
-### 3.6 Messaging
+### 3.5 Databases
+
+| Database | Tables | Purpose |
+|----------|--------|---------|
+| User DB | users | Store customer and agent profiles |
+| Quote DB | quotes, quote_outbox | Store quotes and outbox events |
+| Payment DB | payments, payment_outbox | Store payments and outbox events |
+
+### 3.6 External
 
 | Component | Responsibility |
 |-----------|----------------|
-| `Kafka` | Decouple services. Carry payment events to Quotation Microservice. Enable eventual consistency. |
+| Payment Gateway | Authorize and capture payments |
 
-## 4. Request Flow
+### 3.7 Messaging
 
-### 4.1 Customer Purchase Flow
+| Component | Responsibility |
+|-----------|----------------|
+| Kafka | Carry events between microservices |
 
-```text
-1. Mobile/Web Portal sends HTTPS request
-2. CDN forwards to WAF
-3. WAF inspects and forwards to Load Balancer
-4. Load Balancer routes to API Gateway
-5. API Gateway validates JWT, checks customer role, routes to Customer BFF
-6. Customer BFF validates customer owns the resource
-7. Customer BFF calls Quotation Microservice (with service token) to create/get quote
-8. Customer BFF calls Payment Microservice (with service token) to create payment intent
-9. Payment Microservice calls Payment Gateway
-10. Payment Gateway returns result or sends webhook
-11. Payment Microservice persists result and publishes event to Kafka via outbox
-12. Quotation Microservice consumes payment event and updates quote status
-```
+## 4. User Authentication
 
-### 4.2 Agent Purchase Flow
+### 4.1 Login Flow
 
-```text
-1. Mobile/Web Portal sends HTTPS request
-2. CDN forwards to WAF
-3. WAF inspects and forwards to Load Balancer
-4. Load Balancer routes to API Gateway
-5. API Gateway validates JWT, checks agent role, routes to Agent BFF
-6. Agent BFF validates agent can act on behalf of customer
-7. Agent BFF calls Quotation Microservice (with service token) to create/update quote
-8. Agent BFF calls Payment Microservice (with service token) to create payment intent
-9. Payment Microservice calls Payment Gateway
-10. Payment Gateway returns result or sends webhook
-11. Payment Microservice persists result and publishes event to Kafka via outbox
-12. Quotation Microservice consumes payment event and updates quote status
-```
+| Step | Action |
+|------|--------|
+| 1 | User opens Mobile or Web Portal |
+| 2 | Portal redirects to Identity Provider |
+| 3 | User enters username and password |
+| 4 | Agent enters MFA code |
+| 5 | IdP validates credentials |
+| 6 | IdP returns access token and refresh token |
+| 7 | Portal stores tokens securely |
+
+### 4.2 API Call Flow
+
+| Step | Action |
+|------|--------|
+| 1 | Portal sends request with Bearer token |
+| 2 | Request passes through WAF and Load Balancer |
+| 3 | API Gateway validates JWT locally using IdP public keys |
+| 4 | API Gateway routes to correct BFF based on role |
+| 5 | BFF extracts user claims and validates access |
+
+### 4.3 Token Contents
+
+| Claim | Description |
+|-------|-------------|
+| sub | User ID |
+| role | customer or agent |
+| aud | Audience |
+| exp | Expiry time |
+| iss | Issuer URL |
+
+### 4.4 Customer vs Agent
+
+| Aspect | Customer | Agent |
+|--------|----------|-------|
+| MFA | Optional | Mandatory |
+| Role | customer | agent |
+| Access | Own data only | Delegated customer data |
 
 ## 5. Role Based Access
 
-RBAC is not a separate service. It is enforced at two layers:
+### 5.1 API Gateway Level
 
-### 5.1 API Gateway
+| Check | Description |
+|-------|-------------|
+| JWT signature | Validate using IdP public keys |
+| JWT expiry | Reject expired tokens |
+| Role | Route based on role claim |
 
-- Validate JWT signature and expiry
-- Check token has required role for route
-- `/customer/*` requires `customer` role
-- `/agent/*` requires `agent` role
-- Apply rate limits
+### 5.2 BFF Level
 
-### 5.2 BFF
+| BFF | Check |
+|-----|-------|
+| Customer BFF | Customer can only access own quotes and payments |
+| Agent BFF | Agent can only access delegated customers |
 
-- `Customer BFF`: customer can only access own quotes and payments
-- `Agent BFF`: agent can only access customers within permitted agency or delegation
+## 6. User Service
 
-## 6. Service-to-Service Authentication
+### 6.1 Purpose
 
-BFFs call microservices using service tokens, not user tokens.
+The User Service manages user profile data separately from the Identity Provider.
 
-```text
-BFF authenticates to identity provider using client credentials
-BFF receives service access token with audience = quotation-api or payment-api
-BFF sends Authorization: Bearer <service-token> to microservice
-Microservice validates token, checks client_id is customer-bff or agent-bff
-Microservice rejects all other callers
-```
+| Data | Description |
+|------|-------------|
+| Customer profile | Name, email, phone, address |
+| Agent profile | Name, email, agency ID, permissions |
+| Delegation | Which agents can access which customers |
 
-This ensures:
+### 6.2 Why Separate from IdP
 
-- Microservices are not publicly accessible
-- Only trusted BFFs can call them
-- User identity is passed as context, not as auth
+| Reason |
+|--------|
+| IdP handles authentication only |
+| User Service handles business data |
+| Cleaner separation of concerns |
+| User Service can be called by BFFs for profile data |
 
-## 7. Outbox Pattern
+### 6.3 User Service Endpoints
 
-The outbox is a table inside the same database as the service data.
+| Endpoint | Purpose |
+|----------|---------|
+| GET /users/{id} | Get user profile |
+| PUT /users/{id} | Update user profile |
+| GET /agents/{id}/customers | Get customers delegated to agent |
+| POST /agents/{id}/customers | Delegate customer to agent |
+
+## 7. Service-to-Service Authentication
 
 ### 7.1 How It Works
 
-```text
-1. Service starts DB transaction
-2. Service writes business data (quote or payment)
-3. Service writes event to outbox table in same transaction
-4. Transaction commits
-5. Outbox relay reads outbox table
-6. Outbox relay publishes event to Kafka
-7. Outbox relay marks event as published
-```
+| Step | Action |
+|------|--------|
+| 1 | BFF authenticates to IdP using client credentials |
+| 2 | BFF receives service token |
+| 3 | BFF calls microservice with service token |
+| 4 | Microservice validates service token |
+| 5 | Microservice checks caller is allowed BFF |
 
-### 7.2 Why It Matters
+### 7.2 User Context
 
-Without outbox:
+BFF passes user context as headers:
 
-- DB commit can succeed but Kafka publish can fail
-- Results in inconsistent state
+| Header | Value |
+|--------|-------|
+| X-User-Id | User ID from JWT |
+| X-User-Role | customer or agent |
+| X-Agent-Id | Agent ID if agent |
 
-With outbox:
+## 8. Outbox Pattern
 
-- DB commit and event creation are atomic
-- Relay retries until Kafka publish succeeds
-- Guarantees eventual delivery
+### 8.1 How It Works
 
-### 7.3 Outbox Table Location
+| Step | Action |
+|------|--------|
+| 1 | Service starts database transaction |
+| 2 | Service writes business data |
+| 3 | Service writes event to outbox table |
+| 4 | Transaction commits |
+| 5 | Relay reads outbox and publishes to Kafka |
 
-| Database | Outbox Table | Business Table |
-|----------|--------------|----------------|
-| Quote DB | `quote_outbox` | `quotes` |
-| Payment DB | `payment_outbox` | `payments` |
+### 8.2 Outbox Tables
 
-The outbox table **must** be in the same database as the business table. This is what makes the pattern work.
+| Database | Outbox Table |
+|----------|--------------|
+| Quote DB | quote_outbox |
+| Payment DB | payment_outbox |
 
-### 7.4 Outbox Relay
+## 9. Kafka Events
 
-The relay is a background process that:
-
-1. Polls the outbox table for unpublished events
-2. Publishes each event to Kafka
-3. Marks the event as published (or deletes it)
-4. Retries on failure
-
-The relay can be:
-
-- A background thread in the same service
-- A separate sidecar process
-- A CDC-based connector (e.g., Debezium)
-
-## 8. Kafka Event Flow
-
-Kafka carries events between services.
-
-### 8.1 Topics
+### 9.1 Topics
 
 | Topic | Publisher | Consumer |
 |-------|-----------|----------|
-| `quote-events` | Quotation Microservice | (future consumers) |
-| `payment-events` | Payment Microservice | Quotation Microservice |
+| quote-events | Quotation Microservice | Future consumers |
+| payment-events | Payment Microservice | Quotation Microservice |
 
-### 8.2 Key Events
+### 9.2 Key Events
 
 | Event | Meaning |
 |-------|---------|
-| `PaymentAuthorized` | Payment succeeded. Quote can be marked as purchased. |
-| `PaymentFailed` | Payment failed. Quote remains unpurchased. |
+| PaymentAuthorized | Payment succeeded |
+| PaymentFailed | Payment failed |
 
-### 8.3 Consumer Rules
+## 10. Request Flows
 
-- Partition by `quoteId` for ordering
-- Consumer must be idempotent
-- Use dead-letter topic for poison messages
+### 10.1 Customer Purchase Flow
 
-## 9. Network Boundaries
+| Step | Action |
+|------|--------|
+| 1 | Customer logs in via IdP |
+| 2 | Portal sends request with token to WAF |
+| 3 | WAF forwards to Load Balancer |
+| 4 | Load Balancer forwards to API Gateway |
+| 5 | API Gateway validates JWT and routes to Customer BFF |
+| 6 | Customer BFF validates customer owns the resource |
+| 7 | Customer BFF calls User Service for profile |
+| 8 | Customer BFF calls Quotation Microservice for quote |
+| 9 | Customer BFF calls Payment Microservice for payment |
+| 10 | Payment Microservice calls Payment Gateway |
+| 11 | Payment Microservice publishes event to Kafka |
+| 12 | Quotation Microservice consumes event and updates quote |
 
-```text
-Public Internet
-    |
-    v
-  CDN (public)
-    |
-    v
-  WAF (public edge)
-    |
-    v
-  Load Balancer (public edge)
-    |
-    v
-  API Gateway (public edge, terminates auth)
-    |
-    v
-  -------- private network boundary --------
-    |
-    v
-  Customer BFF / Agent BFF (private)
-    |
-    v
-  Quotation Microservice / Payment Microservice (private)
-    |
-    v
-  Quote DB / Payment DB (private)
-    |
-    v
-  Kafka (private)
-```
+### 10.2 Agent Purchase Flow
 
-Only CDN, WAF, Load Balancer, and API Gateway are exposed publicly.
+| Step | Action |
+|------|--------|
+| 1 | Agent logs in via IdP with MFA |
+| 2 | Portal sends request with token to WAF |
+| 3 | WAF forwards to Load Balancer |
+| 4 | Load Balancer forwards to API Gateway |
+| 5 | API Gateway validates JWT and routes to Agent BFF |
+| 6 | Agent BFF calls User Service to check delegation |
+| 7 | Agent BFF validates agent can act for customer |
+| 8 | Agent BFF calls Quotation Microservice for quote |
+| 9 | Agent BFF calls Payment Microservice for payment |
+| 10 | Payment Microservice calls Payment Gateway |
+| 11 | Payment Microservice publishes event to Kafka |
+| 12 | Quotation Microservice consumes event and updates quote |
 
-Everything else is internal only.
+## 11. Network Boundaries
 
-## 10. Summary of Corrections Made
+| Zone | Components |
+|------|------------|
+| Public | WAF, Load Balancer, API Gateway |
+| Private | BFFs, Microservices, Databases, Kafka |
 
-| Original Issue | Correction |
-|----------------|------------|
-| RBAC shown as separate service | Removed. RBAC is a capability inside API Gateway and BFFs. |
-| Outbox shown as separate component | Removed. Outbox is a table inside Quote DB and Payment DB. |
-| Kafka shown with database symbol | Changed to regular node. Kafka is a message broker. |
-| Load Balancer placed after API Gateway | Moved before API Gateway. LB distributes to APIGW instances. |
-| Kafka pushing quote events to Payment Microservice | Removed. Payment service does not need quote events. |
-| Missing service-to-service auth | Added. BFFs use service tokens to call microservices. |
+## 12. Summary of Design Decisions
+
+| Decision | Reason |
+|----------|--------|
+| No CDN for API calls | CDN is for static assets, not dynamic API requests |
+| Separate IdP from User Service | IdP for auth, User Service for business data |
+| JWT validated locally at API Gateway | No need to call IdP on every request |
+| Two BFFs | Different access rules for customer and agent |
+| Outbox pattern | Atomic database and event operations |
+| Kafka for events | Decouple microservices |
+| User Service | Centralized user and delegation data |

@@ -4,21 +4,29 @@ flowchart LR
         Web[Web Portal]
     end
 
+    subgraph Identity
+        IdP[Identity Provider]
+    end
+
     subgraph Edge
-        CDN[CDN]
         WAF[WAF]
         LB[Load Balancer]
         APIGW[API Gateway]
     end
 
-    subgraph BFF Layer
+    subgraph BFF
         CustomerBFF[Customer BFF]
         AgentBFF[Agent BFF]
     end
 
-    subgraph Domain Services
+    subgraph Services
+        UserSvc[User Service]
         QuoteSvc[Quotation Microservice]
         PaymentSvc[Payment Microservice]
+    end
+
+    subgraph UserDataStore[User DB]
+        UserTable[(users)]
     end
 
     subgraph QuoteDataStore[Quote DB]
@@ -39,30 +47,38 @@ flowchart LR
         Kafka[Kafka]
     end
 
-    Mobile -->|HTTPS| CDN
-    Web -->|HTTPS| CDN
-    CDN --> WAF
+    Mobile -->|login| IdP
+    Web -->|login| IdP
+
+    Mobile -->|API call with token| WAF
+    Web -->|API call with token| WAF
     WAF --> LB
     LB --> APIGW
 
-    APIGW -->|/customer/*| CustomerBFF
-    APIGW -->|/agent/*| AgentBFF
+    APIGW -->|validate JWT| APIGW
+    APIGW -->|route customer| CustomerBFF
+    APIGW -->|route agent| AgentBFF
 
-    CustomerBFF -->|service token + HTTP| QuoteSvc
-    CustomerBFF -->|service token + HTTP| PaymentSvc
-    AgentBFF -->|service token + HTTP| QuoteSvc
-    AgentBFF -->|service token + HTTP| PaymentSvc
+    CustomerBFF --> UserSvc
+    CustomerBFF --> QuoteSvc
+    CustomerBFF --> PaymentSvc
 
-    QuoteSvc -->|single transaction| QuoteTable
-    QuoteSvc -->|single transaction| QuoteOutbox
+    AgentBFF --> UserSvc
+    AgentBFF --> QuoteSvc
+    AgentBFF --> PaymentSvc
 
-    PaymentSvc -->|single transaction| PaymentTable
-    PaymentSvc -->|single transaction| PaymentOutbox
+    UserSvc --> UserTable
 
-    PaymentSvc -->|authorize/capture| PaymentGateway
+    QuoteSvc --> QuoteTable
+    QuoteSvc --> QuoteOutbox
+
+    PaymentSvc --> PaymentTable
+    PaymentSvc --> PaymentOutbox
+
+    PaymentSvc --> PaymentGateway
     PaymentGateway -->|webhook| PaymentSvc
 
-    QuoteOutbox -->|relay publishes| Kafka
-    PaymentOutbox -->|relay publishes| Kafka
+    QuoteOutbox --> Kafka
+    PaymentOutbox --> Kafka
 
-    Kafka -->|payment events| QuoteSvc
+    Kafka --> QuoteSvc
