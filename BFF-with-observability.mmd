@@ -1,0 +1,111 @@
+flowchart LR
+    subgraph Clients
+        Mobile[Mobile Portal]
+        Web[Web Portal]
+    end
+
+    subgraph Identity
+        IdP[Identity Provider]
+    end
+
+    subgraph Edge
+        WAF[WAF]
+        APIGW[API Gateway]
+    end
+
+    subgraph BFF
+        CustomerBFF[Customer BFF]
+        AgentBFF[Agent BFF]
+    end
+
+    subgraph Services
+        UserSvc[User Service]
+        QuoteSvc[Quotation Microservice]
+        PaymentSvc[Payment Microservice]
+    end
+
+    subgraph UserDataStore[User DB]
+        UserTable[(users)]
+    end
+
+    subgraph QuoteDataStore[Quote DB]
+        QuoteTable[(quotes)]
+        QuoteOutbox[(quote_outbox)]
+    end
+
+    subgraph PaymentDataStore[Payment DB]
+        PaymentTable[(payments)]
+        PaymentOutbox[(payment_outbox)]
+    end
+
+    subgraph External
+        PaymentGateway[Payment Gateway]
+    end
+
+    subgraph Messaging
+        Kafka[Kafka]
+    end
+
+    subgraph Observability
+        Logs[Log Aggregator]
+        Metrics[Metrics Collector]
+        Tracing[Tracing Backend]
+        Alerting[Alerting]
+    end
+
+    Mobile -->|login| IdP
+    Web -->|login| IdP
+
+    Mobile -->|API request| WAF
+    Web -->|API request| WAF
+    WAF --> APIGW
+
+    APIGW --> CustomerBFF
+    APIGW --> AgentBFF
+
+    CustomerBFF --> UserSvc
+    CustomerBFF --> QuoteSvc
+    CustomerBFF --> PaymentSvc
+
+    AgentBFF --> UserSvc
+    AgentBFF --> QuoteSvc
+    AgentBFF --> PaymentSvc
+
+    UserSvc --> UserTable
+
+    QuoteSvc --> QuoteTable
+    QuoteSvc --> QuoteOutbox
+
+    PaymentSvc --> PaymentTable
+    PaymentSvc --> PaymentOutbox
+
+    PaymentSvc --> PaymentGateway
+    PaymentGateway -->|webhook| PaymentSvc
+
+    QuoteOutbox --> Kafka
+    PaymentOutbox --> Kafka
+
+    Kafka --> QuoteSvc
+
+    APIGW -.->|logs| Logs
+    CustomerBFF -.->|logs| Logs
+    AgentBFF -.->|logs| Logs
+    UserSvc -.->|logs| Logs
+    QuoteSvc -.->|logs| Logs
+    PaymentSvc -.->|logs| Logs
+
+    APIGW -.->|metrics| Metrics
+    CustomerBFF -.->|metrics| Metrics
+    AgentBFF -.->|metrics| Metrics
+    UserSvc -.->|metrics| Metrics
+    QuoteSvc -.->|metrics| Metrics
+    PaymentSvc -.->|metrics| Metrics
+
+    CustomerBFF -.->|traces| Tracing
+    AgentBFF -.->|traces| Tracing
+    UserSvc -.->|traces| Tracing
+    QuoteSvc -.->|traces| Tracing
+    PaymentSvc -.->|traces| Tracing
+
+    Metrics -.-> Alerting
+    Logs -.-> Alerting

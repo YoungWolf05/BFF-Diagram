@@ -19,6 +19,10 @@
 | Payment DB | Database |
 | Payment Gateway | External |
 | Kafka | Messaging |
+| Log Aggregator | Observability |
+| Metrics Collector | Observability |
+| Tracing Backend | Observability |
+| Alerting | Observability |
 
 ## 2. Architecture Diagram
 
@@ -71,6 +75,13 @@ flowchart LR
         Kafka[Kafka]
     end
 
+    subgraph Observability
+        Logs[Log Aggregator]
+        Metrics[Metrics Collector]
+        Tracing[Tracing Backend]
+        Alerting[Alerting]
+    end
+
     Mobile -->|login| IdP
     Web -->|login| IdP
 
@@ -78,8 +89,8 @@ flowchart LR
     Web -->|API request| WAF
     WAF --> APIGW
 
-    APIGW -->|validate JWT and route| CustomerBFF
-    APIGW -->|validate JWT and route| AgentBFF
+    APIGW --> CustomerBFF
+    APIGW --> AgentBFF
 
     CustomerBFF --> UserSvc
     CustomerBFF --> QuoteSvc
@@ -104,6 +115,29 @@ flowchart LR
     PaymentOutbox --> Kafka
 
     Kafka --> QuoteSvc
+
+    APIGW -.->|logs| Logs
+    CustomerBFF -.->|logs| Logs
+    AgentBFF -.->|logs| Logs
+    UserSvc -.->|logs| Logs
+    QuoteSvc -.->|logs| Logs
+    PaymentSvc -.->|logs| Logs
+
+    APIGW -.->|metrics| Metrics
+    CustomerBFF -.->|metrics| Metrics
+    AgentBFF -.->|metrics| Metrics
+    UserSvc -.->|metrics| Metrics
+    QuoteSvc -.->|metrics| Metrics
+    PaymentSvc -.->|metrics| Metrics
+
+    CustomerBFF -.->|traces| Tracing
+    AgentBFF -.->|traces| Tracing
+    UserSvc -.->|traces| Tracing
+    QuoteSvc -.->|traces| Tracing
+    PaymentSvc -.->|traces| Tracing
+
+    Metrics -.-> Alerting
+    Logs -.-> Alerting
 ```
 
 ## 3. Component Responsibilities
@@ -495,7 +529,331 @@ PII (Personally Identifiable Information) includes:
 | Microservice to Kafka | No raw PII, use IDs only |
 | Logs | PII masked before logging |
 
-## 14. Summary of Design Decisions
+## 14. Observability Strategy
+
+### 14.1 Three Pillars of Observability
+
+| Pillar | Purpose | Tools |
+|--------|---------|-------|
+| Metrics | Measure system health and performance | Prometheus, Grafana, Datadog |
+| Logs | Record events for debugging | ELK Stack, Loki, Splunk |
+| Traces | Track requests across services | Jaeger, Zipkin, AWS X-Ray |
+
+### 14.2 Correlation ID
+
+All requests must carry a correlation ID for end-to-end tracing.
+
+| Component | Action |
+|-----------|--------|
+| Portal | Generate correlation ID |
+| WAF | Pass through header |
+| API Gateway | Log and forward correlation ID |
+| BFF | Log and forward correlation ID |
+| Microservice | Log and forward correlation ID |
+| Kafka | Include correlation ID in event |
+
+Header name: `X-Correlation-ID`
+
+### 14.3 Metrics Strategy
+
+#### 14.3.1 Infrastructure Metrics
+
+| Metric | Description | Alert Threshold |
+|--------|-------------|-----------------|
+| CPU usage | Percentage of CPU used | Greater than 80% |
+| Memory usage | Percentage of memory used | Greater than 85% |
+| Disk usage | Percentage of disk used | Greater than 90% |
+| Network I/O | Bytes in/out | Anomaly detection |
+
+#### 14.3.2 Application Metrics (RED Method)
+
+| Metric | Description | Alert Threshold |
+|--------|-------------|-----------------|
+| Rate | Requests per second | Anomaly detection |
+| Errors | Error rate percentage | Greater than 1% |
+| Duration | Response time (p50, p95, p99) | p99 greater than 2s |
+
+#### 14.3.3 Business Metrics
+
+| Metric | Description | Alert Threshold |
+|--------|-------------|-----------------|
+| Quote created | Quotes created per minute | Drop greater than 50% |
+| Quote converted | Quotes converted to payment | Drop greater than 50% |
+| Payment success | Successful payments | Drop greater than 20% |
+| Payment failed | Failed payments | Spike greater than 10% |
+
+#### 14.3.4 Metrics per Component
+
+| Component | Key Metrics |
+|-----------|-------------|
+| API Gateway | Request rate, error rate, latency |
+| Customer BFF | Request rate, error rate, latency, downstream calls |
+| Agent BFF | Request rate, error rate, latency, downstream calls |
+| User Service | Request rate, error rate, latency, DB query time |
+| Quotation Service | Request rate, error rate, latency, DB query time |
+| Payment Service | Request rate, error rate, latency, Payment Gateway latency |
+| Kafka | Consumer lag, message rate, error rate |
+| Database | Connection pool, query time, deadlocks |
+
+### 14.4 Logging Strategy
+
+#### 14.4.1 Log Levels
+
+| Level | Usage |
+|-------|-------|
+| ERROR | Exceptions, failures requiring attention |
+| WARN | Unexpected but handled situations |
+| INFO | Key business events (quote created, payment processed) |
+| DEBUG | Detailed debugging (disabled in production) |
+
+#### 14.4.2 Structured Log Format
+
+| Field | Description |
+|-------|-------------|
+| timestamp | ISO 8601 format |
+| level | ERROR, WARN, INFO, DEBUG |
+| correlation_id | Request correlation ID |
+| service | Service name |
+| user_id | User ID (masked if PII) |
+| action | What happened |
+| duration_ms | Time taken |
+| status | Success or failure |
+| error_code | Error code if failed |
+| message | Human readable message |
+
+#### 14.4.3 Example Log Entry
+
+```json
+{
+  "timestamp": "2024-01-15T10:30:00Z",
+  "level": "INFO",
+  "correlation_id": "abc-123-def",
+  "service": "payment-service",
+  "user_id": "user-***456",
+  "action": "payment_authorized",
+  "duration_ms": 1250,
+  "status": "success",
+  "message": "Payment authorized for quote Q123"
+}
+```
+
+#### 14.4.4 What to Log
+
+| Event | Log Level | Details |
+|-------|-----------|---------|
+| Request received | INFO | Correlation ID, endpoint, user ID |
+| Request completed | INFO | Correlation ID, duration, status |
+| External call start | INFO | Correlation ID, target service |
+| External call end | INFO | Correlation ID, duration, status |
+| Business event | INFO | Quote created, payment processed |
+| Validation error | WARN | Correlation ID, error details |
+| Exception | ERROR | Correlation ID, stack trace |
+| Downstream failure | ERROR | Correlation ID, service, error |
+
+### 14.5 Distributed Tracing
+
+#### 14.5.1 Trace Propagation
+
+| Header | Purpose |
+|--------|---------|
+| X-Correlation-ID | Business correlation |
+| traceparent | W3C trace context |
+| tracestate | W3C trace state |
+
+#### 14.5.2 Span Creation
+
+| Component | Spans Created |
+|-----------|---------------|
+| API Gateway | Incoming request |
+| BFF | Incoming request, outgoing calls |
+| Microservice | Incoming request, DB calls, external calls |
+| Kafka producer | Message publish |
+| Kafka consumer | Message consume |
+
+#### 14.5.3 Trace Example
+
+```
+Customer Purchase Flow:
+
+[API Gateway] 50ms
+  └── [Customer BFF] 45ms
+        ├── [User Service] 10ms
+        │     └── [DB Query] 5ms
+        ├── [Quotation Service] 15ms
+        │     └── [DB Query] 8ms
+        └── [Payment Service] 18ms
+              ├── [DB Query] 5ms
+              └── [Payment Gateway] 12ms
+```
+
+### 14.6 Health Checks
+
+#### 14.6.1 Health Check Types
+
+| Type | Purpose | Frequency |
+|------|---------|-----------|
+| Liveness | Is the service running | Every 10s |
+| Readiness | Is the service ready to accept traffic | Every 5s |
+| Dependency | Are downstream services healthy | Every 30s |
+
+#### 14.6.2 Health Check Endpoints
+
+| Endpoint | Returns |
+|----------|---------|
+| /health/live | 200 if process is running |
+| /health/ready | 200 if ready to serve |
+| /health/dependencies | Status of each dependency |
+
+#### 14.6.3 Dependency Health
+
+| Service | Dependencies to Check |
+|---------|----------------------|
+| Customer BFF | User Service, Quotation Service, Payment Service |
+| Agent BFF | User Service, Quotation Service, Payment Service |
+| User Service | User DB |
+| Quotation Service | Quote DB, Kafka |
+| Payment Service | Payment DB, Payment Gateway, Kafka |
+
+### 14.7 Alerting Strategy
+
+#### 14.7.1 Alert Severity
+
+| Severity | Response Time | Examples |
+|----------|---------------|----------|
+| Critical | Immediate (page on-call) | Service down, payment failures spike |
+| High | Within 1 hour | Error rate above threshold |
+| Medium | Within 4 hours | Latency degradation |
+| Low | Next business day | Disk usage warning |
+
+#### 14.7.2 Alert Rules
+
+| Alert | Condition | Severity |
+|-------|-----------|----------|
+| Service down | Health check fails for 2 minutes | Critical |
+| High error rate | Error rate greater than 5% for 5 minutes | Critical |
+| Payment failures | Payment failure rate greater than 10% | Critical |
+| High latency | p99 latency greater than 5s for 5 minutes | High |
+| Kafka lag | Consumer lag greater than 10000 for 10 minutes | High |
+| DB connection pool | Pool exhausted | High |
+| High CPU | CPU greater than 80% for 10 minutes | Medium |
+| High memory | Memory greater than 85% for 10 minutes | Medium |
+| Disk space | Disk greater than 90% | Medium |
+
+#### 14.7.3 Alert Routing
+
+| Severity | Channel |
+|----------|---------|
+| Critical | PagerDuty, SMS, Phone call |
+| High | Slack, Email |
+| Medium | Slack |
+| Low | Email |
+
+### 14.8 Dashboards
+
+#### 14.8.1 Executive Dashboard
+
+| Panel | Metrics |
+|-------|---------|
+| System health | Overall service status |
+| Business metrics | Quotes, conversions, payments |
+| Error summary | Top errors by count |
+
+#### 14.8.2 Operations Dashboard
+
+| Panel | Metrics |
+|-------|---------|
+| Request rate | Requests per second by service |
+| Error rate | Errors per second by service |
+| Latency | p50, p95, p99 by service |
+| Throughput | Requests handled per service |
+
+#### 14.8.3 Service Dashboard (per service)
+
+| Panel | Metrics |
+|-------|---------|
+| Request rate | Incoming requests |
+| Error rate | 4xx and 5xx responses |
+| Latency distribution | p50, p95, p99 |
+| Downstream latency | Time spent calling dependencies |
+| Resource usage | CPU, memory, connections |
+
+#### 14.8.4 Kafka Dashboard
+
+| Panel | Metrics |
+|-------|---------|
+| Message rate | Messages per second |
+| Consumer lag | Messages behind |
+| Partition distribution | Messages per partition |
+| Error rate | Failed publishes/consumes |
+
+### 14.9 Proactive Issue Detection
+
+#### 14.9.1 Anomaly Detection
+
+| Metric | Detection Method |
+|--------|------------------|
+| Request rate | Deviation from baseline |
+| Error rate | Sudden spike detection |
+| Latency | Percentile drift |
+| Business metrics | Drop in conversions |
+
+#### 14.9.2 Synthetic Monitoring
+
+| Test | Frequency | Purpose |
+|------|-----------|---------|
+| Login flow | Every 5 minutes | Verify authentication works |
+| Create quote | Every 5 minutes | Verify quote flow works |
+| Payment flow | Every 15 minutes | Verify payment works (test mode) |
+| Health endpoints | Every 1 minute | Verify services respond |
+
+#### 14.9.3 Capacity Planning
+
+| Metric | Monitor For |
+|--------|-------------|
+| CPU trend | Predict when scaling needed |
+| Memory trend | Predict when scaling needed |
+| DB connections | Predict pool exhaustion |
+| Disk growth | Predict when disk full |
+
+### 14.10 Troubleshooting Workflow
+
+| Step | Action | Tool |
+|------|--------|------|
+| 1 | Check alert details | Alerting system |
+| 2 | View service dashboard | Grafana |
+| 3 | Find correlation ID | Logs |
+| 4 | View distributed trace | Jaeger |
+| 5 | Check downstream dependencies | Health checks |
+| 6 | View detailed logs | Log aggregator |
+| 7 | Check recent deployments | CI/CD system |
+
+### 14.11 Observability per Component
+
+| Component | Metrics | Logs | Traces |
+|-----------|---------|------|--------|
+| WAF | Request rate, blocked requests | Access logs | No |
+| API Gateway | Rate, errors, latency | Access logs | Yes |
+| Customer BFF | Rate, errors, latency | Structured logs | Yes |
+| Agent BFF | Rate, errors, latency | Structured logs | Yes |
+| User Service | Rate, errors, latency, DB time | Structured logs | Yes |
+| Quotation Service | Rate, errors, latency, DB time | Structured logs | Yes |
+| Payment Service | Rate, errors, latency, gateway time | Structured logs | Yes |
+| Kafka | Lag, throughput, errors | Broker logs | Yes |
+| Databases | Connections, query time, errors | Query logs | No |
+
+### 14.12 Observability Tools Stack
+
+| Function | Recommended Tools |
+|----------|-------------------|
+| Metrics collection | Prometheus, OpenTelemetry |
+| Metrics visualization | Grafana |
+| Log aggregation | ELK Stack, Loki, Splunk |
+| Distributed tracing | Jaeger, Zipkin, Tempo |
+| Alerting | Prometheus Alertmanager, PagerDuty |
+| Synthetic monitoring | Grafana Synthetic, Datadog |
+| APM (all-in-one) | Datadog, New Relic, Dynatrace |
+
+## 15. Summary of Design Decisions
 
 | Decision | Reason |
 |----------|--------|
@@ -512,3 +870,8 @@ PII (Personally Identifiable Information) includes:
 | PII masking | Never expose full PII in logs or responses |
 | Audit logging | Track all PII access for compliance |
 | Payment tokenization | Avoid storing card data |
+| Correlation ID | End-to-end request tracing |
+| Structured logging | Consistent log format for analysis |
+| Distributed tracing | Track requests across services |
+| Health checks | Detect service failures quickly |
+| Alerting by severity | Appropriate response for each issue |
