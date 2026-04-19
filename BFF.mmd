@@ -1,0 +1,68 @@
+flowchart LR
+    subgraph Clients
+        Mobile[Mobile Portal]
+        Web[Web Portal]
+    end
+
+    subgraph Edge
+        CDN[CDN]
+        WAF[WAF]
+        LB[Load Balancer]
+        APIGW[API Gateway]
+    end
+
+    subgraph BFF Layer
+        CustomerBFF[Customer BFF]
+        AgentBFF[Agent BFF]
+    end
+
+    subgraph Domain Services
+        QuoteSvc[Quotation Microservice]
+        PaymentSvc[Payment Microservice]
+    end
+
+    subgraph QuoteDataStore[Quote DB]
+        QuoteTable[(quotes)]
+        QuoteOutbox[(quote_outbox)]
+    end
+
+    subgraph PaymentDataStore[Payment DB]
+        PaymentTable[(payments)]
+        PaymentOutbox[(payment_outbox)]
+    end
+
+    subgraph External
+        PaymentGateway[Payment Gateway]
+    end
+
+    subgraph Messaging
+        Kafka[Kafka]
+    end
+
+    Mobile -->|HTTPS| CDN
+    Web -->|HTTPS| CDN
+    CDN --> WAF
+    WAF --> LB
+    LB --> APIGW
+
+    APIGW -->|/customer/*| CustomerBFF
+    APIGW -->|/agent/*| AgentBFF
+
+    CustomerBFF -->|service token + HTTP| QuoteSvc
+    CustomerBFF -->|service token + HTTP| PaymentSvc
+    AgentBFF -->|service token + HTTP| QuoteSvc
+    AgentBFF -->|service token + HTTP| PaymentSvc
+
+    QuoteSvc -->|single transaction| QuoteTable
+    QuoteSvc -->|single transaction| QuoteOutbox
+
+    PaymentSvc -->|single transaction| PaymentTable
+    PaymentSvc -->|single transaction| PaymentOutbox
+
+    PaymentSvc -->|authorize/capture| PaymentGateway
+    PaymentGateway -->|webhook| PaymentSvc
+
+    QuoteOutbox -->|relay publishes| Kafka
+    PaymentOutbox -->|relay publishes| Kafka
+
+    Kafka -->|payment events| QuoteSvc
