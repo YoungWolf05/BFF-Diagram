@@ -355,7 +355,147 @@ BFF passes user context as headers:
 | Reduces unnecessary components |
 | Simpler architecture |
 
-## 13. Summary of Design Decisions
+## 13. PII Compliance
+
+### 13.1 What is PII
+
+PII (Personally Identifiable Information) includes:
+
+| Data Type | Examples |
+|-----------|----------|
+| Identity | Name, NRIC, passport number, date of birth |
+| Contact | Email, phone number, address |
+| Financial | Bank account, credit card number |
+| Insurance | Policy number, health information |
+
+### 13.2 PII in This System
+
+| Component | PII Stored |
+|-----------|------------|
+| User Service | Name, email, phone, address |
+| Quotation Microservice | Customer name, DOB, address, vehicle info |
+| Payment Microservice | Masked card number, billing address |
+
+### 13.3 Data Protection at Rest
+
+| Control | Implementation |
+|---------|----------------|
+| Database encryption | Enable TDE (Transparent Data Encryption) |
+| Field-level encryption | Encrypt sensitive fields like NRIC, DOB |
+| Key management | Use cloud KMS (AWS KMS, Azure Key Vault) |
+| Access control | Database users with least privilege |
+
+### 13.4 Data Protection in Transit
+
+| Control | Implementation |
+|---------|----------------|
+| HTTPS | TLS 1.2 or higher for all traffic |
+| Internal TLS | mTLS between microservices |
+| Certificate management | Auto-rotate certificates |
+
+### 13.5 Data Minimization
+
+| Control | Implementation |
+|---------|----------------|
+| Collect only needed data | Do not ask for unnecessary PII |
+| Mask in responses | Return masked NRIC, masked card number |
+| Mask in logs | Never log full PII |
+| Mask in Kafka events | Use IDs, not full PII in events |
+
+### 13.6 PII Masking Examples
+
+| Field | Raw Value | Masked Value |
+|-------|-----------|--------------|
+| NRIC | S1234567A | ****567A |
+| Email | john@example.com | j***@example.com |
+| Phone | 91234567 | ****4567 |
+| Card | 4111111111111111 | ************1111 |
+
+### 13.7 Access Control
+
+| Control | Implementation |
+|---------|----------------|
+| Authentication | All users must authenticate via IdP |
+| Authorization | Role-based access at BFF level |
+| Data ownership | Customers access own data only |
+| Delegation | Agents access only delegated customers |
+| Audit | Log all PII access |
+
+### 13.8 Audit Logging
+
+| Event | Data Logged |
+|-------|-------------|
+| PII viewed | User ID, resource ID, timestamp |
+| PII updated | User ID, resource ID, fields changed, timestamp |
+| PII exported | User ID, resource ID, reason, timestamp |
+| Login | User ID, IP address, timestamp, success/fail |
+
+### 13.9 Audit Log Storage
+
+| Requirement | Implementation |
+|-------------|----------------|
+| Immutable | Write-once storage, no deletes |
+| Retention | Keep for regulatory period (e.g., 7 years) |
+| Separate storage | Audit logs in separate database |
+| Access restricted | Only compliance team can access |
+
+### 13.10 Data Retention
+
+| Data Type | Retention Period | Action After |
+|-----------|------------------|--------------|
+| Active customer | Indefinite | N/A |
+| Inactive customer | 7 years | Anonymize or delete |
+| Payment records | 7 years | Archive then delete |
+| Audit logs | 7 years | Archive then delete |
+
+### 13.11 Right to Deletion
+
+| Step | Action |
+|------|--------|
+| 1 | Customer requests deletion |
+| 2 | Verify customer identity |
+| 3 | Check if data can be deleted (legal holds) |
+| 4 | Delete from User Service |
+| 5 | Anonymize in Quotation and Payment |
+| 6 | Log deletion event |
+
+### 13.12 Payment Data (PCI-DSS)
+
+| Control | Implementation |
+|---------|----------------|
+| No card storage | Never store full card number |
+| Tokenization | Use Payment Gateway tokens |
+| Hosted payment page | Redirect to Payment Gateway for card entry |
+| Mask card number | Store only last 4 digits |
+
+### 13.13 PII Compliance Checklist
+
+| Area | Control | Status |
+|------|---------|--------|
+| Encryption at rest | Database TDE enabled | Required |
+| Encryption in transit | TLS 1.2+ everywhere | Required |
+| Field encryption | Sensitive fields encrypted | Required |
+| Masking in logs | PII masked in all logs | Required |
+| Masking in responses | PII masked in API responses | Required |
+| Access audit | All PII access logged | Required |
+| Data minimization | Only needed PII collected | Required |
+| Right to deletion | Deletion process implemented | Required |
+| Retention policy | Data retention enforced | Required |
+| Payment tokenization | No card storage | Required |
+
+### 13.14 PII Flow in Architecture
+
+| Step | PII Handling |
+|------|--------------|
+| Portal to WAF | HTTPS encrypted |
+| WAF to API Gateway | HTTPS encrypted |
+| API Gateway to BFF | Internal TLS |
+| BFF to Microservice | Internal TLS, PII in body |
+| Microservice to DB | Encrypted connection, encrypted storage |
+| Microservice to Kafka | No raw PII, use IDs only |
+| Logs | PII masked before logging |
+
+## 14. Summary of Design Decisions
 
 | Decision | Reason |
 |----------|--------|
@@ -367,3 +507,8 @@ BFF passes user context as headers:
 | Outbox pattern | Atomic database and event operations |
 | Kafka for events | Decouple microservices |
 | User Service | Centralized user and delegation data |
+| Encryption at rest | Protect PII in databases |
+| Encryption in transit | Protect PII over network |
+| PII masking | Never expose full PII in logs or responses |
+| Audit logging | Track all PII access for compliance |
+| Payment tokenization | Avoid storing card data |
